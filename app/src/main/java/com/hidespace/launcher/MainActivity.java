@@ -1,6 +1,7 @@
 package com.hidespace.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -8,169 +9,327 @@ import android.view.View;
 import android.widget.*;
 import android.content.*;
 import android.content.pm.*;
+import android.text.InputType;
+
 import java.util.*;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import android.util.Base64;
 
 public class MainActivity extends Activity {
 
-    private final String PASSWORD = "987654321";
     private LinearLayout root;
     private SharedPreferences preferences;
+
+    private static final String SALT =
+        "SGlkZVNwYWNlLXYxLUZhdGltYQ==";
+
+    private static final String PASSWORD_HASH =
+        "zk0Hf3Wv7bGBBTpk3yoK6YEAmTllH66f+NPWDQNh5Uk=";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        preferences = getSharedPreferences("HideSpace", MODE_PRIVATE);
+        preferences = getSharedPreferences(
+            "HideSpace", MODE_PRIVATE);
 
-        showLogin();
+        showHome();
     }
 
-    private void showLogin() {
+    private boolean verifyPassword(String password) {
+        try {
+            byte[] salt = Base64.decode(SALT, Base64.DEFAULT);
 
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(35, 35, 35, 35);
-        root.setBackgroundColor(Color.rgb(16, 24, 39));
+            PBEKeySpec spec = new PBEKeySpec(
+                password.toCharArray(),
+                salt,
+                120000,
+                256
+            );
 
-        TextView title = new TextView(this);
-        title.setText("HideSpace");
-        title.setTextSize(36);
-        title.setTextColor(Color.WHITE);
-        title.setGravity(Gravity.CENTER);
+            SecretKeyFactory factory =
+                SecretKeyFactory.getInstance(
+                    "PBKDF2WithHmacSHA256");
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Enter your password to continue");
-        subtitle.setTextColor(Color.LTGRAY);
-        subtitle.setTextSize(16);
-        subtitle.setGravity(Gravity.CENTER);
+            byte[] result =
+                factory.generateSecret(spec).getEncoded();
 
-        EditText password = new EditText(this);
-        password.setHint("Enter password");
-        password.setSingleLine(true);
-        password.setInputType(129);
-        password.setTextColor(Color.WHITE);
-        password.setHintTextColor(Color.LTGRAY);
+            String hash = Base64.encodeToString(
+                result, Base64.NO_WRAP);
 
-        Button unlock = new Button(this);
-        unlock.setText("UNLOCK");
+            spec.clearPassword();
 
-        unlock.setOnClickListener(v -> {
-            if (PASSWORD.equals(password.getText().toString())) {
-                showApplications();
-            } else {
-                Toast.makeText(this, "Incorrect password", Toast.LENGTH_SHORT).show();
-                password.setText("");
-            }
-        });
+            return hash.equals(PASSWORD_HASH);
 
-        root.addView(title);
-        root.addView(subtitle);
-        root.addView(password);
-        root.addView(unlock);
-
-        setContentView(root);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
-    private void showApplications() {
+    private Set<String> getHiddenApps() {
+        return new HashSet<>(
+            preferences.getStringSet(
+                "hidden_apps", new HashSet<>()));
+    }
 
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(20, 20, 20, 20);
-        root.setBackgroundColor(Color.rgb(244, 245, 250));
+    private void saveHiddenApps(Set<String> apps) {
+        preferences.edit()
+            .putStringSet("hidden_apps", new HashSet<>(apps))
+            .apply();
+    }
 
-        TextView heading = new TextView(this);
-        heading.setText("Manage Applications");
-        heading.setTextSize(25);
-        heading.setTextColor(Color.BLACK);
-
-        root.addView(heading);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-
-        scroll.addView(list);
-        root.addView(scroll);
-
-        Button lock = new Button(this);
-        lock.setText("LOCK");
-        lock.setOnClickListener(v -> showLogin());
-
-        root.addView(lock);
-
-        setContentView(root);
-
-        PackageManager pm = getPackageManager();
+    private List<ResolveInfo> getInstalledApps() {
 
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
 
-        List<ResolveInfo> apps = pm.queryIntentActivities(intent, 0);
+        PackageManager pm = getPackageManager();
+
+        List<ResolveInfo> apps =
+            pm.queryIntentActivities(intent, 0);
 
         apps.sort((a, b) ->
-            a.loadLabel(pm).toString().compareToIgnoreCase(
-                b.loadLabel(pm).toString()
-            )
-        );
+            a.loadLabel(pm).toString()
+            .compareToIgnoreCase(
+                b.loadLabel(pm).toString()));
 
-        Set<String> hidden = preferences.getStringSet(
-            "hidden_apps", new HashSet<>());
+        return apps;
+    }
 
-        for (ResolveInfo app : apps) {
+    private void setupRoot(String title) {
+
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(245, 246, 250));
+        root.setPadding(20, 20, 20, 20);
+
+        TextView heading = new TextView(this);
+        heading.setText(title);
+        heading.setTextSize(27);
+        heading.setTextColor(Color.rgb(20, 28, 45));
+        heading.setPadding(5, 15, 5, 20);
+
+        root.addView(heading);
+
+        setContentView(root);
+    }
+
+    private void showHome() {
+
+        setupRoot("HideSpace");
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Your privacy. Your control.");
+        subtitle.setTextSize(14);
+        subtitle.setTextColor(Color.DKGRAY);
+
+        root.addView(subtitle);
+
+        Button manager = new Button(this);
+        manager.setText("PRIVATE MANAGEMENT");
+
+        manager.setOnClickListener(v -> showPasswordDialog());
+
+        root.addView(manager);
+
+        TextView label = new TextView(this);
+        label.setText("YOUR APPLICATIONS");
+        label.setTextSize(17);
+        label.setTextColor(Color.BLACK);
+        label.setPadding(5, 25, 5, 15);
+
+        root.addView(label);
+
+        ScrollView scroll = new ScrollView(this);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        scroll.addView(list);
+
+        root.addView(scroll, new LinearLayout.LayoutParams(
+            -1, 0, 1));
+
+        Set<String> hidden = getHiddenApps();
+
+        for (ResolveInfo app : getInstalledApps()) {
 
             String packageName = app.activityInfo.packageName;
 
             if (packageName.equals(getPackageName())) continue;
 
-            String name = app.loadLabel(pm).toString();
+            if (hidden.contains(packageName)) continue;
 
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(5, 12, 5, 12);
+            addAppRow(list, app, false);
+        }
+    }
 
-            TextView label = new TextView(this);
-            label.setText(name);
-            label.setTextColor(Color.BLACK);
-            label.setTextSize(16);
-            label.setLayoutParams(new LinearLayout.LayoutParams(
-                0, -2, 1));
+    private void showPasswordDialog() {
+
+        EditText input = new EditText(this);
+        input.setHint("Enter password");
+        input.setSingleLine(true);
+        input.setInputType(
+            InputType.TYPE_CLASS_NUMBER |
+            InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Private Management")
+            .setMessage("Enter your password to continue.")
+            .setView(input)
+            .setPositiveButton("UNLOCK", (dialog, which) -> {
+
+                if (verifyPassword(
+                    input.getText().toString())) {
+
+                    showManager();
+
+                } else {
+
+                    Toast.makeText(this,
+                        "Incorrect password",
+                        Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("CANCEL", null)
+            .show();
+    }
+
+    private void showManager() {
+
+        setupRoot("Application Manager");
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(
+            "Hide or unhide applications on your device.");
+        subtitle.setTextColor(Color.DKGRAY);
+
+        root.addView(subtitle);
+
+        ScrollView scroll = new ScrollView(this);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        scroll.addView(list);
+
+        root.addView(scroll, new LinearLayout.LayoutParams(
+            -1, 0, 1));
+
+        for (ResolveInfo app : getInstalledApps()) {
+
+            if (app.activityInfo.packageName.equals(
+                getPackageName())) continue;
+
+            addAppRow(list, app, true);
+        }
+
+        Button back = new Button(this);
+        back.setText("BACK TO HOME");
+
+        back.setOnClickListener(v -> showHome());
+
+        root.addView(back);
+    }
+
+    private void addAppRow(
+        LinearLayout list,
+        ResolveInfo app,
+        boolean management) {
+
+        PackageManager pm = getPackageManager();
+
+        String packageName = app.activityInfo.packageName;
+        String name = app.loadLabel(pm).toString();
+
+        boolean hidden = getHiddenApps().contains(packageName);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(5, 10, 5, 10);
+
+        ImageView icon = new ImageView(this);
+
+        try {
+            icon.setImageDrawable(app.loadIcon(pm));
+        } catch (Exception ignored) {}
+
+        row.addView(icon, new LinearLayout.LayoutParams(
+            48, 48));
+
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextSize(16);
+        label.setTextColor(Color.BLACK);
+        label.setPadding(15, 0, 5, 0);
+
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+            0, -2, 1));
+
+        row.addView(label);
+
+        if (management) {
 
             Button action = new Button(this);
 
-            boolean isHidden = hidden.contains(packageName);
-
-            action.setText(isHidden ? "UNHIDE" : "HIDE");
+            action.setText(hidden ? "UNHIDE" : "HIDE");
 
             action.setOnClickListener(v -> {
 
-                Set<String> updated = new HashSet<>(
-                    preferences.getStringSet(
-                        "hidden_apps", new HashSet<>()));
+                Set<String> apps = getHiddenApps();
 
-                if (updated.contains(packageName)) {
-                    updated.remove(packageName);
-                    Toast.makeText(this,
-                        name + " unhidden",
-                        Toast.LENGTH_SHORT).show();
+                if (apps.contains(packageName)) {
+                    apps.remove(packageName);
                 } else {
-                    updated.add(packageName);
-                    Toast.makeText(this,
-                        name + " hidden",
-                        Toast.LENGTH_SHORT).show();
+                    apps.add(packageName);
                 }
 
-                preferences.edit()
-                    .putStringSet("hidden_apps", updated)
-                    .apply();
+                saveHiddenApps(apps);
 
-                showApplications();
+                showManager();
+
+                Toast.makeText(this,
+                    name + (hidden ? " unhidden" : " hidden"),
+                    Toast.LENGTH_SHORT).show();
             });
 
-            row.addView(label);
             row.addView(action);
 
-            list.addView(row);
+        } else {
+
+            row.setOnClickListener(v -> launchApp(app));
         }
+
+        list.addView(row);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.LTGRAY);
+
+        list.addView(divider, new LinearLayout.LayoutParams(
+            -1, 1));
+    }
+
+    private void launchApp(ResolveInfo app) {
+
+        String packageName = app.activityInfo.packageName;
+
+        Intent launch = getPackageManager()
+            .getLaunchIntentForPackage(packageName);
+
+        if (launch != null) {
+            try {
+                startActivity(launch);
+            } catch (Exception e) {
+                Toast.makeText(this,
+                    "Unable to open application",
+                    Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        showHome();
     }
 }
