@@ -1,31 +1,20 @@
 package com.hidespace.launcher;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.WallpaperManager;
-import android.os.Bundle;
-import android.os.Build;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.WindowManager;
+import android.app.*;
+import android.os.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.view.*;
 import android.widget.*;
 import android.content.*;
 import android.content.pm.*;
+import android.text.*;
 import android.text.InputType;
-import android.text.TextWatcher;
-import android.text.Editable;
 
 import java.util.*;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import android.util.Base64;
-import android.graphics.RenderEffect;
-import android.graphics.Shader;
 
 public class MainActivity extends Activity {
 
@@ -41,6 +30,7 @@ public class MainActivity extends Activity {
     private List<ResolveInfo> visibleApps = new ArrayList<>();
     private List<ResolveInfo> dockApps = new ArrayList<>();
 
+    private static final int PAGE_SIZE = 8;
     private static final int COLUMNS = 4;
 
     private static final String SALT =
@@ -64,18 +54,13 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.BLACK);
 
-        if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setFlags(
-                WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS,
-                WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-        }
-
         loadApps();
         showHome();
     }
 
     private void loadApps() {
         allApps.clear();
+        visibleApps.clear();
 
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -85,25 +70,26 @@ public class MainActivity extends Activity {
         List<ResolveInfo> found =
             pm.queryIntentActivities(intent, 0);
 
-        for (ResolveInfo app : found) {
-            if (!app.activityInfo.packageName.equals(getPackageName())) {
-                allApps.add(app);
-            }
-        }
-
-        allApps.sort((a, b) ->
-            a.loadLabel(pm).toString().compareToIgnoreCase(
-                b.loadLabel(pm).toString()));
-
-        visibleApps.clear();
-
         Set<String> hidden = getHiddenApps();
 
-        for (ResolveInfo app : allApps) {
-            if (!hidden.contains(app.activityInfo.packageName)) {
+        for (ResolveInfo app : found) {
+            String pkg = app.activityInfo.packageName;
+
+            if (pkg.equals(getPackageName())) continue;
+
+            allApps.add(app);
+
+            if (!hidden.contains(pkg)) {
                 visibleApps.add(app);
             }
         }
+
+        Comparator<ResolveInfo> sorter = (a, b) ->
+            a.loadLabel(pm).toString().compareToIgnoreCase(
+                b.loadLabel(pm).toString());
+
+        allApps.sort(sorter);
+        visibleApps.sort(sorter);
 
         buildDock();
     }
@@ -123,7 +109,6 @@ public class MainActivity extends Activity {
                 if (name.contains(target) &&
                     !containsPackage(dockApps,
                         app.activityInfo.packageName)) {
-
                     dockApps.add(app);
                     break;
                 }
@@ -141,14 +126,34 @@ public class MainActivity extends Activity {
     }
 
     private boolean containsPackage(
-        List<ResolveInfo> list, String packageName) {
+        List<ResolveInfo> list, String pkg) {
 
         for (ResolveInfo app : list) {
-            if (app.activityInfo.packageName.equals(packageName))
+            if (app.activityInfo.packageName.equals(pkg))
                 return true;
         }
 
         return false;
+    }
+
+    private ResolveInfo findApp(String pkg) {
+        for (ResolveInfo app : visibleApps) {
+            if (app.activityInfo.packageName.equals(pkg))
+                return app;
+        }
+        return null;
+    }
+
+    private Set<String> getHiddenApps() {
+        return new HashSet<>(
+            preferences.getStringSet(
+                "hidden_apps", new HashSet<>()));
+    }
+
+    private void saveHiddenApps(Set<String> apps) {
+        preferences.edit()
+            .putStringSet("hidden_apps",
+                new HashSet<>(apps)).apply();
     }
 
     private boolean verifyPassword(String password) {
@@ -177,32 +182,102 @@ public class MainActivity extends Activity {
         }
     }
 
-    private Set<String> getHiddenApps() {
-        return new HashSet<>(
-            preferences.getStringSet(
-                "hidden_apps", new HashSet<>()));
+    // Persistent home-screen arrangement
+
+    private ArrayList<String> getPageApps(int page) {
+        String saved = preferences.getString(
+            "home_page_" + page, "");
+
+        ArrayList<String> result = new ArrayList<>();
+
+        if (!saved.isEmpty()) {
+            for (String pkg : saved.split("\\|")) {
+                if (!pkg.isEmpty() &&
+                    findApp(pkg) != null &&
+                    !result.contains(pkg)) {
+                    result.add(pkg);
+                }
+            }
+        }
+
+        return result;
     }
 
-    private void saveHiddenApps(Set<String> apps) {
+    private void savePageApps(int page, List<String> apps) {
+        StringBuilder value = new StringBuilder();
+
+        for (String pkg : apps) {
+            if (pkg != null && !pkg.isEmpty()) {
+                if (value.length() > 0) value.append("|");
+                value.append(pkg);
+            }
+        }
+
         preferences.edit()
-            .putStringSet("hidden_apps",
-                new HashSet<>(apps)).apply();
+            .putString("home_page_" + page,
+                value.toString()).apply();
+    }
+
+    private void addToHome(String pkg) {
+        ArrayList<String> first = getPageApps(0);
+        ArrayList<String> second = getPageApps(1);
+
+        if (first.contains(pkg) || second.contains(pkg)) {
+            Toast.makeText(this,
+                "Already on home screen",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        if (first.size() < PAGE_SIZE) {
+            first.add(pkg);
+            savePageApps(0, first);
+            homePage = 0;
+        } else if (second.size() < PAGE_SIZE) {
+            second.add(pkg);
+            savePageApps(1, second);
+            homePage = 1;
+        } else {
+            Toast.makeText(this,
+                "Both home pages are full",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        Toast.makeText(this,
+            "Added to home screen",
+            Toast.LENGTH_SHORT).show();
+
+        showHome();
+    }
+
+    private void removeFromHome(String pkg) {
+        for (int page = 0; page < 2; page++) {
+            ArrayList<String> apps = getPageApps(page);
+            apps.remove(pkg);
+            savePageApps(page, apps);
+        }
+
+        showHome();
+
+        Toast.makeText(this,
+            "Removed from home screen",
+            Toast.LENGTH_SHORT).show();
     }
 
     private void createSurface() {
         surface = new FrameLayout(this);
 
         wallpaper = new ImageView(this);
-        wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        wallpaper.setScaleType(
+            ImageView.ScaleType.CENTER_CROP);
 
         try {
-            Drawable image = WallpaperManager.getInstance(this)
-                .getDrawable();
-
-            wallpaper.setImageDrawable(image);
-
+            wallpaper.setImageDrawable(
+                WallpaperManager.getInstance(this).getDrawable());
         } catch (Exception e) {
-            wallpaper.setBackgroundColor(Color.rgb(35, 28, 30));
+            wallpaper.setBackgroundColor(
+                Color.rgb(35, 28, 30));
         }
 
         surface.addView(wallpaper,
@@ -214,59 +289,10 @@ public class MainActivity extends Activity {
         surface.addView(content,
             new FrameLayout.LayoutParams(-1, -1));
 
-        surface.setOnTouchListener(new View.OnTouchListener() {
-
-            float startX, startY;
-
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-
-                switch (event.getAction()) {
-
-                    case MotionEvent.ACTION_DOWN:
-                        startX = event.getX();
-                        startY = event.getY();
-                        return true;
-
-                    case MotionEvent.ACTION_UP:
-
-                        float dx = event.getX() - startX;
-                        float dy = event.getY() - startY;
-
-                        if (Math.abs(dy) > dp(65) &&
-                            Math.abs(dy) > Math.abs(dx)) {
-
-                            if (dy < 0 && !drawerOpen) {
-                                showDrawer();
-                            } else if (dy > 0 && drawerOpen) {
-                                showHome();
-                            }
-
-                            return true;
-                        }
-
-                        if (Math.abs(dx) > dp(65) &&
-                            Math.abs(dx) > Math.abs(dy)) {
-
-                            if (!drawerOpen) {
-                                if (dx < 0) homePage++;
-                                else homePage = Math.max(0, homePage - 1);
-
-                                showHome();
-                            }
-
-                            return true;
-                        }
-
-                        return true;
-                }
-
-                return true;
-            }
-        });
-
         setContentView(surface);
     }
+
+    // Home screen
 
     private void showHome() {
         drawerOpen = false;
@@ -276,7 +302,6 @@ public class MainActivity extends Activity {
         content.setPadding(
             dp(12), dp(30), dp(12), dp(8));
 
-        // Upper widget area
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER);
         top.setOrientation(LinearLayout.VERTICAL);
@@ -286,7 +311,6 @@ public class MainActivity extends Activity {
             "h:mm", System.currentTimeMillis()));
         clock.setTextColor(Color.WHITE);
         clock.setTextSize(42);
-        clock.setTypeface(null, Typeface.NORMAL);
 
         TextView date = new TextView(this);
         date.setText(android.text.format.DateFormat.format(
@@ -300,42 +324,74 @@ public class MainActivity extends Activity {
         content.addView(top,
             new LinearLayout.LayoutParams(-1, 0, 2));
 
-        // Home application area
-        LinearLayout homeGrid = new LinearLayout(this);
-        homeGrid.setOrientation(LinearLayout.VERTICAL);
-        homeGrid.setGravity(Gravity.CENTER);
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(COLUMNS);
+        grid.setRowCount(2);
+        grid.setPadding(0, dp(10), 0, dp(10));
 
-        int start = homePage * 4;
-        int end = Math.min(start + 4, visibleApps.size());
+        ArrayList<String> apps = getPageApps(homePage);
 
-        if (start >= visibleApps.size() && homePage > 0) {
-            homePage = 0;
-            start = 0;
-            end = Math.min(4, visibleApps.size());
+        for (int i = 0; i < PAGE_SIZE; i++) {
+            String pkg = i < apps.size() ? apps.get(i) : null;
+
+            FrameLayout cell = new FrameLayout(this);
+            cell.setTag(pkg);
+
+            GridLayout.LayoutParams params =
+                new GridLayout.LayoutParams();
+
+            params.width = 0;
+            params.height = dp(105);
+            params.columnSpec =
+                GridLayout.spec(i % COLUMNS, 1f);
+            params.rowSpec =
+                GridLayout.spec(i / COLUMNS);
+
+            View item = null;
+
+            if (pkg != null) {
+                ResolveInfo app = findApp(pkg);
+
+                if (app != null) {
+                    item = createHomeIcon(app);
+                    cell.addView(item,
+                        new FrameLayout.LayoutParams(-1, -1));
+                }
+            }
+
+            final int target = i;
+
+            cell.setOnDragListener((v, event) -> {
+                if (event.getAction() == DragEvent.ACTION_DROP) {
+                    String source = event.getClipData()
+                        .getItemAt(0).getText().toString();
+
+                    moveHomeApp(source, homePage, target);
+                    return true;
+                }
+
+                return true;
+            });
+
+            grid.addView(cell, params);
         }
 
-        for (int i = start; i < end; i++) {
-            addHomeIcon(homeGrid, visibleApps.get(i));
-        }
-
-        content.addView(homeGrid,
+        content.addView(grid,
             new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // Page indicators
+        // Exactly two page indicators
+
         LinearLayout indicators = new LinearLayout(this);
         indicators.setGravity(Gravity.CENTER);
         indicators.setPadding(0, dp(10), 0, dp(15));
 
-        int pages = Math.max(1,
-            (visibleApps.size() + 3) / 4);
-
-        for (int i = 0; i < pages; i++) {
+        for (int i = 0; i < 2; i++) {
             TextView dot = new TextView(this);
-            dot.setText(i == homePage ? "●" : "●");
+            dot.setText("●");
             dot.setTextSize(13);
-            dot.setTextColor(i == homePage
-                ? Color.WHITE : 0x99FFFFFF);
-            dot.setPadding(dp(7), 0, dp(7), 0);
+            dot.setTextColor(homePage == i
+                ? Color.WHITE : 0x66FFFFFF);
+            dot.setPadding(dp(12), 0, dp(12), 0);
 
             final int page = i;
 
@@ -349,10 +405,10 @@ public class MainActivity extends Activity {
 
         content.addView(indicators);
 
-        // Samsung-inspired dock
+        // Dock
+
         LinearLayout dock = new LinearLayout(this);
         dock.setGravity(Gravity.CENTER);
-        dock.setOrientation(LinearLayout.HORIZONTAL);
         dock.setPadding(0, dp(8), 0, dp(12));
 
         for (ResolveInfo app : dockApps) {
@@ -367,23 +423,77 @@ public class MainActivity extends Activity {
         hint.setTextColor(0x99FFFFFF);
         hint.setTextSize(11);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(4), 0, dp(5));
 
         content.addView(hint);
     }
 
-    private void addHomeIcon(
-        LinearLayout parent, ResolveInfo app) {
+    private void moveHomeApp(
+        String pkg, int page, int position) {
 
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        ArrayList<String> apps = getPageApps(page);
 
-        row.addView(createAppIcon(app, true),
-            new LinearLayout.LayoutParams(0, -2, 1));
+        if (!apps.contains(pkg)) return;
 
-        parent.addView(row,
-            new LinearLayout.LayoutParams(-1, -2));
+        apps.remove(pkg);
+
+        if (position > apps.size()) {
+            position = apps.size();
+        }
+
+        apps.add(position, pkg);
+        savePageApps(page, apps);
+
+        showHome();
+    }
+
+    private View createHomeIcon(ResolveInfo app) {
+        LinearLayout item = new LinearLayout(this);
+        item.setGravity(Gravity.CENTER);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(dp(3), dp(5), dp(3), dp(5));
+
+        ImageView icon = new ImageView(this);
+
+        try {
+            icon.setImageDrawable(
+                app.loadIcon(getPackageManager()));
+        } catch (Exception ignored) {}
+
+        item.addView(icon,
+            new LinearLayout.LayoutParams(dp(55), dp(55)));
+
+        TextView label = new TextView(this);
+        label.setText(app.loadLabel(getPackageManager()));
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(11);
+        label.setGravity(Gravity.CENTER);
+        label.setSingleLine(true);
+        label.setEllipsize(
+            android.text.TextUtils.TruncateAt.END);
+
+        item.addView(label);
+
+        item.setOnClickListener(v -> launchApp(app));
+
+        item.setOnLongClickListener(v -> {
+            showHomeOptions(app);
+            return true;
+        });
+
+        item.setOnDragListener((v, event) -> {
+            if (event.getAction() == DragEvent.ACTION_DROP) {
+                String source = event.getClipData()
+                    .getItemAt(0).getText().toString();
+
+                moveHomeApp(source, homePage,
+                    getPageApps(homePage).indexOf(
+                        app.activityInfo.packageName));
+                return true;
+            }
+            return true;
+        });
+
+        return item;
     }
 
     private void addDockIcon(
@@ -392,7 +502,8 @@ public class MainActivity extends Activity {
         ImageView icon = new ImageView(this);
 
         try {
-            icon.setImageDrawable(app.loadIcon(getPackageManager()));
+            icon.setImageDrawable(
+                app.loadIcon(getPackageManager()));
         } catch (Exception ignored) {}
 
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -404,63 +515,19 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(0, dp(78), 1));
     }
 
-    private View createAppIcon(
-        ResolveInfo app, boolean showLabel) {
-
-        LinearLayout item = new LinearLayout(this);
-        item.setGravity(Gravity.CENTER);
-        item.setOrientation(LinearLayout.VERTICAL);
-        item.setPadding(dp(4), dp(8), dp(4), dp(8));
-
-        ImageView icon = new ImageView(this);
-
-        try {
-            icon.setImageDrawable(app.loadIcon(getPackageManager()));
-        } catch (Exception ignored) {}
-
-        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-
-        item.addView(icon,
-            new LinearLayout.LayoutParams(dp(60), dp(60)));
-
-        if (showLabel) {
-            TextView label = new TextView(this);
-
-            label.setText(app.loadLabel(getPackageManager()));
-            label.setTextColor(Color.WHITE);
-            label.setTextSize(12);
-            label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
-            label.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
-
-            item.addView(label,
-                new LinearLayout.LayoutParams(-1, -2));
-        }
-
-        item.setOnClickListener(v -> launchApp(app));
-
-        item.setOnLongClickListener(v -> {
-            showAppOptions(app);
-            return true;
-        });
-
-        return item;
-    }
+    // App drawer
 
     private void showDrawer() {
         drawerOpen = true;
         loadApps();
         createSurface();
 
-        // Blur wallpaper on Android 12 and newer.
         if (Build.VERSION.SDK_INT >= 31) {
             wallpaper.setRenderEffect(
                 RenderEffect.createBlurEffect(
                     24f, 24f, Shader.TileMode.CLAMP));
         }
 
-        // Dark translucent overlay
         View shade = new View(this);
         shade.setBackgroundColor(0x55000000);
 
@@ -470,7 +537,6 @@ public class MainActivity extends Activity {
         content.setPadding(
             dp(18), dp(16), dp(18), dp(8));
 
-        // Search bar
         EditText search = new EditText(this);
         search.setSingleLine(true);
         search.setHint("Search");
@@ -478,45 +544,32 @@ public class MainActivity extends Activity {
         search.setHintTextColor(0xCCFFFFFF);
         search.setTextColor(Color.WHITE);
         search.setPadding(dp(20), 0, dp(15), 0);
+
         search.setBackground(makeRoundedBackground(
             0x665E5656, dp(35)));
 
         content.addView(search,
             new LinearLayout.LayoutParams(-1, dp(55)));
 
-        // Application grid
         ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
 
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(4);
-        grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
 
         scroll.addView(grid);
 
         content.addView(scroll,
             new LinearLayout.LayoutParams(-1, 0, 1));
 
-        TextView pageLabel = new TextView(this);
-        pageLabel.setText("●  ●  ●  ●  ●  ●");
-        pageLabel.setTextColor(0xCCFFFFFF);
-        pageLabel.setGravity(Gravity.CENTER);
-        pageLabel.setPadding(0, dp(12), 0, dp(10));
-
-        content.addView(pageLabel);
-
         search.addTextChangedListener(new TextWatcher() {
-            @Override
             public void beforeTextChanged(
                 CharSequence s, int st, int c, int a) {}
 
-            @Override
             public void onTextChanged(
                 CharSequence s, int st, int before, int count) {
                 populateGrid(grid, s.toString());
             }
 
-            @Override
             public void afterTextChanged(Editable e) {}
         });
 
@@ -528,11 +581,12 @@ public class MainActivity extends Activity {
 
         grid.removeAllViews();
 
-        int width = getResources().getDisplayMetrics().widthPixels;
+        int width = getResources()
+            .getDisplayMetrics().widthPixels;
+
         int cell = width / 4;
 
         for (ResolveInfo app : visibleApps) {
-
             String name = app.loadLabel(getPackageManager())
                 .toString();
 
@@ -541,30 +595,126 @@ public class MainActivity extends Activity {
                 continue;
             }
 
-            View item = createAppIcon(app, true);
+            View item = createDrawerIcon(app);
 
             GridLayout.LayoutParams params =
                 new GridLayout.LayoutParams();
 
             params.width = cell;
             params.height = dp(112);
-            params.setGravity(Gravity.CENTER);
 
             grid.addView(item, params);
+        }
+    }
+
+    private View createDrawerIcon(ResolveInfo app) {
+        LinearLayout item = new LinearLayout(this);
+        item.setGravity(Gravity.CENTER);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+        ImageView icon = new ImageView(this);
+
+        try {
+            icon.setImageDrawable(
+                app.loadIcon(getPackageManager()));
+        } catch (Exception ignored) {}
+
+        item.addView(icon,
+            new LinearLayout.LayoutParams(dp(55), dp(55)));
+
+        TextView label = new TextView(this);
+        label.setText(app.loadLabel(getPackageManager()));
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(11);
+        label.setGravity(Gravity.CENTER);
+        label.setSingleLine(true);
+        label.setEllipsize(
+            android.text.TextUtils.TruncateAt.END);
+
+        item.addView(label);
+
+        item.setOnClickListener(v -> launchApp(app));
+
+        item.setOnLongClickListener(v -> {
+            showDrawerOptions(app);
+            return true;
+        });
+
+        return item;
+    }
+
+    // Application menus
+
+    private void showHomeOptions(ResolveInfo app) {
+        String name = app.loadLabel(getPackageManager())
+            .toString();
+
+        new AlertDialog.Builder(this)
+            .setTitle(name)
+            .setItems(new String[]{
+                "Remove application",
+                "Private Management"
+            }, (dialog, which) -> {
+                if (which == 0) {
+                    removeFromHome(
+                        app.activityInfo.packageName);
+                } else {
+                    showPasswordDialog();
+                }
+            })
+            .show();
+    }
+
+    private void showDrawerOptions(ResolveInfo app) {
+        String name = app.loadLabel(getPackageManager())
+            .toString();
+
+        new AlertDialog.Builder(this)
+            .setTitle(name)
+            .setItems(new String[]{
+                "Uninstall application",
+                "Add to home screen",
+                "Private Management"
+            }, (dialog, which) -> {
+                if (which == 0) {
+                    uninstallApp(app);
+                } else if (which == 1) {
+                    addToHome(app.activityInfo.packageName);
+                } else {
+                    showPasswordDialog();
+                }
+            })
+            .show();
+    }
+
+    private void uninstallApp(ResolveInfo app) {
+        String pkg = app.activityInfo.packageName;
+
+        try {
+            Intent intent = new Intent(
+                Intent.ACTION_DELETE,
+                android.net.Uri.parse("package:" + pkg));
+
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Unable to open uninstall screen",
+                Toast.LENGTH_SHORT).show();
         }
     }
 
     private android.graphics.drawable.GradientDrawable
         makeRoundedBackground(int color, int radius) {
 
-        android.graphics.drawable.GradientDrawable bg =
-            new android.graphics.drawable.GradientDrawable();
-
+        GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
         bg.setCornerRadius(radius);
 
         return bg;
     }
+
+    // Launch applications
 
     private void launchApp(ResolveInfo app) {
         try {
@@ -586,24 +736,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showAppOptions(ResolveInfo app) {
-        String name = app.loadLabel(getPackageManager())
-            .toString();
-
-        new AlertDialog.Builder(this)
-            .setTitle(name)
-            .setItems(new String[]{
-                "Open application",
-                "Private management"
-            }, (dialog, which) -> {
-                if (which == 0) {
-                    launchApp(app);
-                } else {
-                    showPasswordDialog();
-                }
-            })
-            .show();
-    }
+    // Private management
 
     private void showPasswordDialog() {
         EditText input = new EditText(this);
@@ -633,9 +766,11 @@ public class MainActivity extends Activity {
 
     private void showManager() {
         drawerOpen = false;
+        loadApps();
         createSurface();
 
-        content.setPadding(dp(20), dp(30), dp(20), dp(10));
+        content.setPadding(
+            dp(20), dp(30), dp(20), dp(10));
 
         TextView title = new TextView(this);
         title.setText("Private Management");
@@ -646,6 +781,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         ScrollView scroll = new ScrollView(this);
+
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
 
@@ -655,12 +791,12 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, 0, 1));
 
         for (ResolveInfo app : allApps) {
+            String pkg = app.activityInfo.packageName;
 
-            String packageName = app.activityInfo.packageName;
             String name = app.loadLabel(getPackageManager())
                 .toString();
 
-            boolean hidden = getHiddenApps().contains(packageName);
+            boolean hidden = getHiddenApps().contains(pkg);
 
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -669,7 +805,8 @@ public class MainActivity extends Activity {
             ImageView icon = new ImageView(this);
 
             try {
-                icon.setImageDrawable(app.loadIcon(getPackageManager()));
+                icon.setImageDrawable(
+                    app.loadIcon(getPackageManager()));
             } catch (Exception ignored) {}
 
             row.addView(icon,
@@ -689,13 +826,14 @@ public class MainActivity extends Activity {
             action.setOnClickListener(v -> {
                 Set<String> apps = getHiddenApps();
 
-                if (apps.contains(packageName)) {
-                    apps.remove(packageName);
+                if (apps.contains(pkg)) {
+                    apps.remove(pkg);
                 } else {
-                    apps.add(packageName);
+                    apps.add(pkg);
                 }
 
                 saveHiddenApps(apps);
+                loadApps();
                 showManager();
             });
 
