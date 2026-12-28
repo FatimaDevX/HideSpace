@@ -374,7 +374,34 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
-        row.addView(createAppIcon(app, true),
+        View appIcon = createAppIcon(app, true);
+
+        final float[] touch = new float[2];
+
+        appIcon.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                touch[0] = event.getX();
+                touch[1] = event.getY();
+                return false;
+            }
+
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                float dx = event.getX() - touch[0];
+                float dy = event.getY() - touch[1];
+
+                if (Math.abs(dx) > dp(65) &&
+                    Math.abs(dx) > Math.abs(dy)) {
+
+                    homePage = dx < 0 ? 1 : 0;
+                    showHome();
+                    return true;
+                }
+            }
+
+            return false;
+        });
+
+        row.addView(appIcon,
             new LinearLayout.LayoutParams(0, -2, 1));
 
         parent.addView(row,
@@ -423,9 +450,10 @@ public class MainActivity extends Activity {
 
             label.setText(app.loadLabel(getPackageManager()));
             label.setTextColor(Color.WHITE);
-            label.setTextSize(12);
+            label.setTextSize(11);
             label.setGravity(Gravity.CENTER);
-            label.setSingleLine(true);
+            label.setMaxLines(2);
+            label.setMinLines(1);
             label.setEllipsize(
                 android.text.TextUtils.TruncateAt.END);
 
@@ -479,26 +507,119 @@ public class MainActivity extends Activity {
         content.addView(search,
             new LinearLayout.LayoutParams(-1, dp(55)));
 
-        // Application grid
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
+        // Horizontally swipeable application pages
+        HorizontalScrollView pager = new HorizontalScrollView(this);
+        pager.setHorizontalScrollBarEnabled(false);
+        pager.setFillViewport(true);
+        pager.setSmoothScrollingEnabled(true);
+        pager.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(4);
-        grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        LinearLayout pagesContainer = new LinearLayout(this);
+        pagesContainer.setOrientation(LinearLayout.HORIZONTAL);
 
-        scroll.addView(grid);
+        pager.addView(pagesContainer);
 
-        content.addView(scroll,
+        content.addView(pager,
             new LinearLayout.LayoutParams(-1, 0, 1));
 
-        TextView pageLabel = new TextView(this);
-        pageLabel.setText("●  ●  ●  ●  ●  ●");
-        pageLabel.setTextColor(0xCCFFFFFF);
-        pageLabel.setGravity(Gravity.CENTER);
-        pageLabel.setPadding(0, dp(12), 0, dp(10));
+        // Page indicators
+        LinearLayout indicators = new LinearLayout(this);
+        indicators.setGravity(Gravity.CENTER);
+        indicators.setPadding(0, dp(12), 0, dp(10));
 
-        content.addView(pageLabel);
+        content.addView(indicators);
+
+        Runnable updateDrawer = () -> {
+            String query = search.getText().toString()
+                .toLowerCase(Locale.ROOT).trim();
+
+            List<ResolveInfo> filtered = new ArrayList<>();
+
+            for (ResolveInfo app : visibleApps) {
+                String name = app.loadLabel(getPackageManager())
+                    .toString();
+
+                if (name.toLowerCase(Locale.ROOT).contains(query)) {
+                    filtered.add(app);
+                }
+            }
+
+            pagesContainer.removeAllViews();
+            indicators.removeAllViews();
+
+            int perPage = 16;
+            int pageCount = Math.max(1,
+                (filtered.size() + perPage - 1) / perPage);
+
+            int screenWidth = getResources()
+                .getDisplayMetrics().widthPixels;
+
+            int pageWidth = screenWidth - dp(36);
+            int columns = 4;
+
+            for (int page = 0; page < pageCount; page++) {
+
+                GridLayout grid = new GridLayout(this);
+                grid.setColumnCount(columns);
+                grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+
+                LinearLayout pageLayout = new LinearLayout(this);
+                pageLayout.setOrientation(LinearLayout.VERTICAL);
+                pageLayout.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+
+                int first = page * perPage;
+                int last = Math.min(first + perPage, filtered.size());
+
+                for (int i = first; i < last; i++) {
+                    ResolveInfo app = filtered.get(i);
+
+                    View item = createAppIcon(app, true);
+
+                    GridLayout.LayoutParams params =
+                        new GridLayout.LayoutParams();
+
+                    params.width = pageWidth / columns;
+                    params.height = dp(105);
+                    params.setGravity(Gravity.CENTER);
+
+                    grid.addView(item, params);
+                }
+
+                pageLayout.addView(grid);
+
+                pagesContainer.addView(pageLayout,
+                    new LinearLayout.LayoutParams(pageWidth, -1));
+
+                TextView dot = new TextView(this);
+                dot.setText("●");
+                dot.setTextSize(12);
+                dot.setTextColor(page == 0
+                    ? Color.WHITE : 0x99FFFFFF);
+                dot.setPadding(dp(6), 0, dp(6), 0);
+
+                final int targetPage = page;
+
+                dot.setOnClickListener(v ->
+                    pager.smoothScrollTo(targetPage * pageWidth, 0));
+
+                indicators.addView(dot);
+            }
+
+            pager.scrollTo(0, 0);
+
+            pager.setOnScrollChangeListener(
+                (View v, int x, int y, int oldX, int oldY) -> {
+                    int current = Math.min(
+                        pageCount - 1,
+                        Math.max(0, (x + pageWidth / 2) / pageWidth));
+
+                    for (int i = 0; i < indicators.getChildCount(); i++) {
+                        TextView dot = (TextView) indicators.getChildAt(i);
+                        dot.setTextColor(i == current
+                            ? Color.WHITE : 0x99FFFFFF);
+                    }
+                });
+        };
 
         search.addTextChangedListener(new TextWatcher() {
             @Override
@@ -508,45 +629,14 @@ public class MainActivity extends Activity {
             @Override
             public void onTextChanged(
                 CharSequence s, int st, int before, int count) {
-                populateGrid(grid, s.toString());
+                updateDrawer.run();
             }
 
             @Override
             public void afterTextChanged(Editable e) {}
         });
 
-        populateGrid(grid, "");
-    }
-
-    private void populateGrid(
-        GridLayout grid, String query) {
-
-        grid.removeAllViews();
-
-        int width = getResources().getDisplayMetrics().widthPixels;
-        int cell = width / 4;
-
-        for (ResolveInfo app : visibleApps) {
-
-            String name = app.loadLabel(getPackageManager())
-                .toString();
-
-            if (!name.toLowerCase(Locale.ROOT)
-                .contains(query.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-
-            View item = createAppIcon(app, true);
-
-            GridLayout.LayoutParams params =
-                new GridLayout.LayoutParams();
-
-            params.width = cell;
-            params.height = dp(112);
-            params.setGravity(Gravity.CENTER);
-
-            grid.addView(item, params);
-        }
+        updateDrawer.run();
     }
 
     private android.graphics.drawable.GradientDrawable
