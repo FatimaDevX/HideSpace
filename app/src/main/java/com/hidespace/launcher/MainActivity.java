@@ -249,8 +249,11 @@ public class MainActivity extends Activity {
                             Math.abs(dx) > Math.abs(dy)) {
 
                             if (!drawerOpen) {
-                                if (dx < 0) homePage++;
-                                else homePage = Math.max(0, homePage - 1);
+                                if (dx < 0) {
+                                    homePage = 1;
+                                } else {
+                                    homePage = 0;
+                                }
 
                                 showHome();
                             }
@@ -326,8 +329,7 @@ public class MainActivity extends Activity {
         indicators.setGravity(Gravity.CENTER);
         indicators.setPadding(0, dp(10), 0, dp(15));
 
-        int pages = Math.max(1,
-            (visibleApps.size() + 3) / 4);
+        int pages = 2;
 
         for (int i = 0; i < pages; i++) {
             TextView dot = new TextView(this);
@@ -336,13 +338,6 @@ public class MainActivity extends Activity {
             dot.setTextColor(i == homePage
                 ? Color.WHITE : 0x99FFFFFF);
             dot.setPadding(dp(7), 0, dp(7), 0);
-
-            final int page = i;
-
-            dot.setOnClickListener(v -> {
-                homePage = page;
-                showHome();
-            });
 
             indicators.addView(dot);
         }
