@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
 
     private boolean drawerOpen = false;
     private int homePage = 0;
+    private int homePageCount = 2;
     private boolean selectionMode = false;
     private boolean drawerSelectionMode = false;
     private Runnable drawerRefresh;
@@ -263,9 +264,12 @@ public class MainActivity extends Activity {
 
                             if (!drawerOpen) {
                                 if (dx < 0) {
-                                    homePage = 1;
+                                    homePage = (homePage + 1)
+                                        % homePageCount;
                                 } else {
-                                    homePage = 0;
+                                    homePage = (homePage - 1
+                                        + homePageCount)
+                                        % homePageCount;
                                 }
 
                                 showHome();
@@ -353,15 +357,41 @@ public class MainActivity extends Activity {
             homeAppOrder.add(app.activityInfo.packageName);
         }
 
+        // Determine each app's home-screen page.
         int perPage = 4;
-        int start = homePage * perPage;
-        int end = Math.min(start + perPage, homeApps.size());
+        Map<String, Integer> assignedPages = new HashMap<>();
 
-        if (start >= homeApps.size() && homePage > 0) {
-            homePage = 0;
-            start = 0;
-            end = Math.min(perPage, homeApps.size());
+        int maxPage = 1;
+
+        for (int i = 0; i < homeApps.size(); i++) {
+            String pkg = homeApps.get(i).activityInfo.packageName;
+
+            int page = preferences.getInt(
+                "home_page_" + pkg, i / perPage);
+
+            assignedPages.put(pkg, page);
+            maxPage = Math.max(maxPage, page);
         }
+
+        homePageCount = maxPage + 1;
+
+        if (homePage >= homePageCount) {
+            homePage = homePageCount - 1;
+        }
+
+        List<ResolveInfo> currentPageApps = new ArrayList<>();
+
+        for (ResolveInfo app : homeApps) {
+            if (assignedPages.get(
+                app.activityInfo.packageName) == homePage) {
+                currentPageApps.add(app);
+            }
+        }
+
+        homeApps = currentPageApps;
+
+        int start = 0;
+        int end = homeApps.size();
 
         FrameLayout homeArea = new FrameLayout(this);
         homeArea.setClipChildren(false);
@@ -629,15 +659,60 @@ public class MainActivity extends Activity {
         indicators.setGravity(Gravity.CENTER);
         indicators.setPadding(0, dp(10), 0, dp(15));
 
-        int pages = 2;
+        for (int i = 0; i < homePageCount; i++) {
+            final int targetPage = i;
 
-        for (int i = 0; i < pages; i++) {
             TextView dot = new TextView(this);
-            dot.setText(i == homePage ? "●" : "●");
+            dot.setText("●");
             dot.setTextSize(13);
             dot.setTextColor(i == homePage
                 ? Color.WHITE : 0x99FFFFFF);
-            dot.setPadding(dp(7), 0, dp(7), 0);
+            dot.setPadding(dp(9), dp(8), dp(9), dp(8));
+
+            dot.setOnClickListener(v -> {
+                homePage = targetPage;
+                showHome();
+            });
+
+            dot.setOnDragListener((v, event) -> {
+                switch (event.getAction()) {
+
+                    case android.view.DragEvent.ACTION_DRAG_STARTED:
+                        return event.getLocalState() instanceof String;
+
+                    case android.view.DragEvent.ACTION_DRAG_ENTERED:
+                        dot.setTextColor(0xFF5B8DEF);
+                        return true;
+
+                    case android.view.DragEvent.ACTION_DRAG_EXITED:
+                        dot.setTextColor(targetPage == homePage
+                            ? Color.WHITE : 0x99FFFFFF);
+                        return true;
+
+                    case android.view.DragEvent.ACTION_DROP:
+
+                        String movedPackage =
+                            (String) event.getLocalState();
+
+                        if (movedPackage != null) {
+                            preferences.edit()
+                                .putInt(
+                                    "home_page_" + movedPackage,
+                                    targetPage)
+                                .apply();
+
+                            homePage = targetPage;
+                            showHome();
+                        }
+
+                        return true;
+
+                    case android.view.DragEvent.ACTION_DRAG_ENDED:
+                        return true;
+                }
+
+                return true;
+            });
 
             indicators.addView(dot);
         }
@@ -1312,6 +1387,11 @@ public class MainActivity extends Activity {
         popup.setElevation(dp(16));
         popup.setOutsideTouchable(true);
 
+        addPopupOption(menu, "Add to home", () -> {
+            popup.dismiss();
+            addAppToHome(app);
+        });
+
         addPopupOption(menu, "Uninstall", () -> {
             popup.dismiss();
             uninstallApp(app);
@@ -1339,6 +1419,31 @@ public class MainActivity extends Activity {
 
         popup.showAtLocation(
             anchor, Gravity.CENTER, 0, 0);
+    }
+
+    private void addAppToHome(ResolveInfo app) {
+
+        String packageName = app.activityInfo.packageName;
+
+        homeRemovedApps.remove(packageName);
+
+        preferences.edit()
+            .putStringSet(
+                "home_removed_apps",
+                new HashSet<>(homeRemovedApps))
+            .putInt(
+                "home_page_" + packageName,
+                homePage)
+            .apply();
+
+        selectionMode = false;
+        selectedApps.clear();
+
+        showHome();
+
+        Toast.makeText(this,
+            "App added to home screen",
+            Toast.LENGTH_SHORT).show();
     }
 
     private void addPopupOption(
