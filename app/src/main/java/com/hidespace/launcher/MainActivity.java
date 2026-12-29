@@ -37,6 +37,11 @@ public class MainActivity extends Activity {
     private boolean drawerOpen = false;
     private int homePage = 0;
     private boolean selectionMode = false;
+    private boolean drawerSelectionMode = false;
+    private Runnable drawerRefresh;
+    private LinearLayout drawerSelectionBar;
+    private TextView drawerSelectionCount;
+    private Set<String> drawerSelectedApps = new HashSet<>();
     private Set<String> selectedApps = new HashSet<>();
     private Set<String> homeRemovedApps = new HashSet<>();
 
@@ -550,6 +555,138 @@ public class MainActivity extends Activity {
         return item;
     }
 
+    private View createDrawerAppIcon(ResolveInfo app) {
+
+        View item = createAppIcon(app, true);
+
+        String packageName = app.activityInfo.packageName;
+
+        updateDrawerSelectionAppearance(item, packageName);
+
+        item.setOnClickListener(v -> {
+            if (drawerSelectionMode) {
+                if (drawerSelectedApps.contains(packageName)) {
+                    drawerSelectedApps.remove(packageName);
+                } else {
+                    drawerSelectedApps.add(packageName);
+                }
+
+                if (drawerRefresh != null) {
+                    drawerRefresh.run();
+                }
+            } else {
+                launchApp(app);
+            }
+        });
+
+        item.setOnLongClickListener(v -> {
+            showDrawerAppOptions(app);
+            return true;
+        });
+
+        return item;
+    }
+
+    private void updateDrawerSelectionAppearance(
+        View item, String packageName) {
+
+        item.setBackground(
+            drawerSelectionMode &&
+            drawerSelectedApps.contains(packageName)
+            ? makeRoundedBackground(0x665B8DEF, dp(16))
+            : null);
+    }
+
+    private void uninstallSelectedDrawerApps() {
+
+        if (drawerSelectedApps.isEmpty()) {
+            Toast.makeText(this,
+                "Select applications first",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle("Uninstall applications")
+            .setMessage(
+                "Android will ask you to confirm each uninstall. "
+                + "Some system applications cannot be uninstalled.")
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("CONTINUE", (dialog, which) -> {
+
+                List<String> packages =
+                    new ArrayList<>(drawerSelectedApps);
+
+                drawerSelectionMode = false;
+                drawerSelectedApps.clear();
+
+                if (drawerRefresh != null) {
+                    drawerRefresh.run();
+                }
+
+                if (!packages.isEmpty()) {
+                    uninstallAppByPackage(packages.get(0));
+                }
+            })
+            .show();
+    }
+
+    private void uninstallAppByPackage(String packageName) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_DELETE);
+            intent.setData(android.net.Uri.parse(
+                "package:" + packageName));
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Unable to open uninstall screen",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showDrawerAppOptions(ResolveInfo app) {
+
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(dp(12), dp(8), dp(12), dp(8));
+        menu.setBackground(makeRoundedBackground(
+            Color.WHITE, dp(18)));
+
+        PopupWindow popup = new PopupWindow(
+            menu, dp(270), -2, true);
+
+        popup.setBackgroundDrawable(
+            new android.graphics.drawable.ColorDrawable(
+                Color.TRANSPARENT));
+
+        popup.setElevation(dp(20));
+        popup.setOutsideTouchable(true);
+
+        addPopupOption(menu, "Select", () -> {
+            popup.dismiss();
+
+            drawerSelectionMode = true;
+            drawerSelectedApps.add(
+                app.activityInfo.packageName);
+
+            if (drawerRefresh != null) drawerRefresh.run();
+        });
+
+        addPopupOption(menu, "Uninstall", () -> {
+            popup.dismiss();
+            uninstallApp(app);
+        });
+
+        addPopupOption(menu, "Private management", () -> {
+            popup.dismiss();
+            showPasswordDialog();
+        });
+
+        popup.showAtLocation(
+            getWindow().getDecorView(),
+            Gravity.CENTER, 0, 0);
+    }
+
     private void showDrawer() {
         drawerOpen = true;
         loadApps();
@@ -586,6 +723,63 @@ public class MainActivity extends Activity {
         content.addView(search,
             new LinearLayout.LayoutParams(-1, dp(55)));
 
+        // Samsung One UI-inspired selection toolbar
+        drawerSelectionBar = new LinearLayout(this);
+        drawerSelectionBar.setGravity(Gravity.CENTER_VERTICAL);
+        drawerSelectionBar.setOrientation(LinearLayout.HORIZONTAL);
+        drawerSelectionBar.setPadding(
+            dp(14), dp(8), dp(14), dp(8));
+
+        drawerSelectionBar.setBackground(
+            makeRoundedBackground(0xEE292929, dp(24)));
+
+        drawerSelectionCount = new TextView(this);
+        drawerSelectionCount.setTextColor(Color.WHITE);
+        drawerSelectionCount.setTextSize(14);
+        drawerSelectionCount.setTypeface(null, Typeface.BOLD);
+
+        drawerSelectionBar.addView(
+            drawerSelectionCount,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView uninstall = new TextView(this);
+        uninstall.setText("Uninstall");
+        uninstall.setTextColor(Color.WHITE);
+        uninstall.setTextSize(14);
+        uninstall.setGravity(Gravity.CENTER);
+        uninstall.setPadding(dp(14), dp(10), dp(14), dp(10));
+        uninstall.setBackground(
+            makeRoundedBackground(0xFF454545, dp(20)));
+
+        uninstall.setOnClickListener(v ->
+            uninstallSelectedDrawerApps());
+
+        drawerSelectionBar.addView(uninstall);
+
+        TextView cancel = new TextView(this);
+        cancel.setText("Cancel");
+        cancel.setTextColor(0xFFBBBBBB);
+        cancel.setTextSize(14);
+        cancel.setPadding(dp(14), dp(10), dp(4), dp(10));
+
+        cancel.setOnClickListener(v -> {
+            drawerSelectionMode = false;
+            drawerSelectedApps.clear();
+            if (drawerRefresh != null) drawerRefresh.run();
+        });
+
+        drawerSelectionBar.addView(cancel);
+
+        drawerSelectionBar.setVisibility(View.GONE);
+
+        LinearLayout.LayoutParams selectionParams =
+            new LinearLayout.LayoutParams(-1, -2);
+
+        selectionParams.topMargin = dp(10);
+        selectionParams.bottomMargin = dp(8);
+
+        content.addView(drawerSelectionBar, selectionParams);
+
         // Horizontally swipeable application pages
         HorizontalScrollView pager = new HorizontalScrollView(this);
         pager.setHorizontalScrollBarEnabled(false);
@@ -608,7 +802,16 @@ public class MainActivity extends Activity {
 
         content.addView(indicators);
 
-        Runnable updateDrawer = () -> {
+        drawerRefresh = () -> {
+
+            if (drawerSelectionBar != null) {
+                drawerSelectionBar.setVisibility(
+                    drawerSelectionMode ? View.VISIBLE : View.GONE);
+
+                drawerSelectionCount.setText(
+                    drawerSelectedApps.size() + " selected");
+            }
+
             String query = search.getText().toString()
                 .toLowerCase(Locale.ROOT).trim();
 
@@ -652,7 +855,7 @@ public class MainActivity extends Activity {
                 for (int i = first; i < last; i++) {
                     ResolveInfo app = filtered.get(i);
 
-                    View item = createAppIcon(app, true);
+                    View item = createDrawerAppIcon(app);
 
                     GridLayout.LayoutParams params =
                         new GridLayout.LayoutParams();
@@ -708,14 +911,14 @@ public class MainActivity extends Activity {
             @Override
             public void onTextChanged(
                 CharSequence s, int st, int before, int count) {
-                updateDrawer.run();
+                if (drawerRefresh != null) drawerRefresh.run();
             }
 
             @Override
             public void afterTextChanged(Editable e) {}
         });
 
-        updateDrawer.run();
+        if (drawerRefresh != null) drawerRefresh.run();
     }
 
     private android.graphics.drawable.GradientDrawable
