@@ -361,7 +361,10 @@ public class MainActivity extends Activity {
         int perPage = 4;
         Map<String, Integer> assignedPages = new HashMap<>();
 
-        int maxPage = 1;
+        // Keep two pages initially.
+        // Add more pages only when the app count requires them.
+        int requiredPages = Math.max(
+            2, (homeApps.size() + perPage - 1) / perPage);
 
         for (int i = 0; i < homeApps.size(); i++) {
             String pkg = homeApps.get(i).activityInfo.packageName;
@@ -369,11 +372,22 @@ public class MainActivity extends Activity {
             int page = preferences.getInt(
                 "home_page_" + pkg, i / perPage);
 
+            page = Math.max(0, Math.min(
+                page, requiredPages - 1));
+
             assignedPages.put(pkg, page);
-            maxPage = Math.max(maxPage, page);
         }
 
-        homePageCount = maxPage + 1;
+        // Keep enough pages for manually assigned apps,
+        // while retaining the original two-page minimum.
+        int maxAssignedPage = 0;
+
+        for (int page : assignedPages.values()) {
+            maxAssignedPage = Math.max(maxAssignedPage, page);
+        }
+
+        homePageCount = Math.max(
+            requiredPages, maxAssignedPage + 1);
 
         if (homePage >= homePageCount) {
             homePage = homePageCount - 1;
