@@ -372,7 +372,7 @@ public class MainActivity extends Activity {
             int page = preferences.getInt(
                 "home_page_" + pkg, i / defaultAppsPerPage);
 
-            page = Math.max(0, page);
+            page = Math.max(0, Math.min(1, page));
 
             assignedPages.put(pkg, page);
         }
@@ -385,8 +385,7 @@ public class MainActivity extends Activity {
             maxAssignedPage = Math.max(maxAssignedPage, page);
         }
 
-        homePageCount = Math.max(
-            requiredPages, maxAssignedPage + 1);
+        homePageCount = 2;
 
         if (homePage >= homePageCount) {
             homePage = homePageCount - 1;
