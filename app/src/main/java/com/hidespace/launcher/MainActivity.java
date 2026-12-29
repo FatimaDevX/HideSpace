@@ -36,6 +36,9 @@ public class MainActivity extends Activity {
 
     private boolean drawerOpen = false;
     private int homePage = 0;
+    private boolean selectionMode = false;
+    private Set<String> selectedApps = new HashSet<>();
+    private Set<String> homeRemovedApps = new HashSet<>();
 
     private List<ResolveInfo> allApps = new ArrayList<>();
     private List<ResolveInfo> visibleApps = new ArrayList<>();
@@ -60,6 +63,10 @@ public class MainActivity extends Activity {
 
         preferences = getSharedPreferences(
             "HideSpace", MODE_PRIVATE);
+
+        homeRemovedApps = new HashSet<>(
+            preferences.getStringSet("home_removed_apps",
+                new HashSet<>()));
 
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.BLACK);
@@ -308,17 +315,26 @@ public class MainActivity extends Activity {
         homeGrid.setOrientation(LinearLayout.VERTICAL);
         homeGrid.setGravity(Gravity.CENTER);
 
-        int start = homePage * 4;
-        int end = Math.min(start + 4, visibleApps.size());
+        List<ResolveInfo> homeApps = new ArrayList<>();
 
-        if (start >= visibleApps.size() && homePage > 0) {
+        for (ResolveInfo app : visibleApps) {
+            if (!homeRemovedApps.contains(
+                app.activityInfo.packageName)) {
+                homeApps.add(app);
+            }
+        }
+
+        int start = homePage * 4;
+        int end = Math.min(start + 4, homeApps.size());
+
+        if (start >= homeApps.size() && homePage > 0) {
             homePage = 0;
             start = 0;
-            end = Math.min(4, visibleApps.size());
+            end = Math.min(4, homeApps.size());
         }
 
         for (int i = start; i < end; i++) {
-            addHomeIcon(homeGrid, visibleApps.get(i));
+            addHomeIcon(homeGrid, homeApps.get(i));
         }
 
         content.addView(homeGrid,
@@ -343,6 +359,49 @@ public class MainActivity extends Activity {
         }
 
         content.addView(indicators);
+
+        // Multi-app selection toolbar
+        if (selectionMode) {
+            LinearLayout toolbar = new LinearLayout(this);
+            toolbar.setGravity(Gravity.CENTER);
+            toolbar.setOrientation(LinearLayout.HORIZONTAL);
+            toolbar.setPadding(dp(8), dp(8), dp(8), dp(8));
+            toolbar.setBackground(makeRoundedBackground(
+                0xDD252525, dp(28)));
+
+            TextView remove = new TextView(this);
+            remove.setText("Remove (" + selectedApps.size() + ")");
+            remove.setTextColor(Color.WHITE);
+            remove.setGravity(Gravity.CENTER);
+            remove.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+            remove.setOnClickListener(v -> {
+                if (!selectedApps.isEmpty()) {
+                    removeSelectedApps();
+                }
+            });
+
+            TextView cancel = new TextView(this);
+            cancel.setText("Cancel");
+            cancel.setTextColor(Color.WHITE);
+            cancel.setGravity(Gravity.CENTER);
+            cancel.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+            cancel.setOnClickListener(v -> {
+                selectionMode = false;
+                selectedApps.clear();
+                showHome();
+            });
+
+            toolbar.addView(remove,
+                new LinearLayout.LayoutParams(0, -2, 1));
+
+            toolbar.addView(cancel,
+                new LinearLayout.LayoutParams(0, -2, 1));
+
+            content.addView(toolbar,
+                new LinearLayout.LayoutParams(-1, -2));
+        }
 
         // Samsung-inspired dock
         LinearLayout dock = new LinearLayout(this);
@@ -399,6 +458,26 @@ public class MainActivity extends Activity {
             }
 
             return false;
+        });
+
+        String packageName = app.activityInfo.packageName;
+
+        appIcon.setBackground(selectionMode &&
+            selectedApps.contains(packageName)
+            ? makeRoundedBackground(0x665B8DEF, dp(16))
+            : null);
+
+        appIcon.setOnClickListener(v -> {
+            if (selectionMode) {
+                if (selectedApps.contains(packageName)) {
+                    selectedApps.remove(packageName);
+                } else {
+                    selectedApps.add(packageName);
+                }
+                showHome();
+            } else {
+                launchApp(app);
+            }
         });
 
         row.addView(appIcon,
@@ -672,22 +751,109 @@ public class MainActivity extends Activity {
     }
 
     private void showAppOptions(ResolveInfo app) {
-        String name = app.loadLabel(getPackageManager())
-            .toString();
 
-        new AlertDialog.Builder(this)
-            .setTitle(name)
-            .setItems(new String[]{
-                "Open application",
-                "Private management"
-            }, (dialog, which) -> {
-                if (which == 0) {
-                    launchApp(app);
-                } else {
-                    showPasswordDialog();
-                }
-            })
-            .show();
+        String name = app.loadLabel(getPackageManager()).toString();
+
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(dp(12), dp(8), dp(12), dp(8));
+        menu.setBackground(makeRoundedBackground(
+            Color.WHITE, dp(12)));
+
+        PopupWindow popup = new PopupWindow(
+            menu, dp(260), -2, true);
+
+        popup.setBackgroundDrawable(
+            new android.graphics.drawable.ColorDrawable(
+                Color.TRANSPARENT));
+
+        popup.setElevation(dp(16));
+        popup.setOutsideTouchable(true);
+
+        addPopupOption(menu, "Uninstall", () -> {
+            popup.dismiss();
+            uninstallApp(app);
+        });
+
+        addPopupOption(menu, "Select", () -> {
+            popup.dismiss();
+            selectionMode = true;
+            selectedApps.clear();
+            selectedApps.add(app.activityInfo.packageName);
+            showHome();
+        });
+
+        addPopupOption(menu, "Remove", () -> {
+            popup.dismiss();
+            removeHomeApp(app);
+        });
+
+        addPopupOption(menu, "Private management", () -> {
+            popup.dismiss();
+            showPasswordDialog();
+        });
+
+        View anchor = getWindow().getDecorView();
+
+        popup.showAtLocation(
+            anchor, Gravity.CENTER, 0, 0);
+    }
+
+    private void addPopupOption(
+        LinearLayout menu, String title, Runnable action) {
+
+        TextView option = new TextView(this);
+        option.setText(title);
+        option.setTextColor(Color.rgb(35, 35, 35));
+        option.setTextSize(16);
+        option.setGravity(Gravity.CENTER_VERTICAL);
+        option.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        option.setOnClickListener(v -> action.run());
+
+        menu.addView(option);
+    }
+
+    private void uninstallApp(ResolveInfo app) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_DELETE);
+            intent.setData(android.net.Uri.parse(
+                "package:" + app.activityInfo.packageName));
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Unable to uninstall application",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void removeHomeApp(ResolveInfo app) {
+        homeRemovedApps.add(app.activityInfo.packageName);
+
+        preferences.edit()
+            .putStringSet("home_removed_apps",
+                new HashSet<>(homeRemovedApps))
+            .apply();
+
+        selectedApps.remove(app.activityInfo.packageName);
+        showHome();
+    }
+
+    private void removeSelectedApps() {
+        homeRemovedApps.addAll(selectedApps);
+
+        preferences.edit()
+            .putStringSet("home_removed_apps",
+                new HashSet<>(homeRemovedApps))
+            .apply();
+
+        selectedApps.clear();
+        selectionMode = false;
+        showHome();
+
+        Toast.makeText(this,
+            "Selected apps removed from home",
+            Toast.LENGTH_SHORT).show();
     }
 
     private void showPasswordDialog() {
