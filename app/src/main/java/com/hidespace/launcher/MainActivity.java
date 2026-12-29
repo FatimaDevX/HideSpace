@@ -819,10 +819,7 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(-1, dp(95)));
 
         TextView hint = new TextView(this);
-        hint.setText("Swipe up for apps");
-        hint.setTextColor(0x99FFFFFF);
-        hint.setTextSize(11);
-        hint.setGravity(Gravity.CENTER);
+        hint.setVisibility(View.GONE);
         hint.setPadding(0, dp(4), 0, dp(5));
 
         content.addView(hint);
