@@ -76,7 +76,19 @@ public class MainActivity extends Activity {
                 new HashSet<>()));
 
         getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+
+        getWindow().addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+        );
+
+        getWindow().setBackgroundDrawableResource(
+            android.R.color.transparent
+        );
+
+        getWindow().getDecorView().setBackgroundColor(
+            Color.TRANSPARENT
+        );
 
         if (Build.VERSION.SDK_INT >= 21) {
             getWindow().setFlags(
@@ -207,17 +219,7 @@ public class MainActivity extends Activity {
         surface = new FrameLayout(this);
 
         wallpaper = new ImageView(this);
-        wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
-
-        try {
-            Drawable image = WallpaperManager.getInstance(this)
-                .getDrawable();
-
-            wallpaper.setImageDrawable(image);
-
-        } catch (Exception e) {
-            wallpaper.setBackgroundColor(Color.rgb(35, 28, 30));
-        }
+        wallpaper.setVisibility(View.GONE);
 
         surface.addView(wallpaper,
             new FrameLayout.LayoutParams(-1, -1));
