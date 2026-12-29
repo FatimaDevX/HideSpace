@@ -361,10 +361,10 @@ public class MainActivity extends Activity {
         int perPage = 4;
         Map<String, Integer> assignedPages = new HashMap<>();
 
-        // Keep two pages initially.
-        // Add more pages only when the app count requires them.
-        int requiredPages = Math.max(
-            2, (homeApps.size() + perPage - 1) / perPage);
+        // Always start with two pages.
+        // Additional pages are created only when assigned apps
+        // actually occupy them.
+        int requiredPages = 2;
 
         for (int i = 0; i < homeApps.size(); i++) {
             String pkg = homeApps.get(i).activityInfo.packageName;
@@ -372,8 +372,7 @@ public class MainActivity extends Activity {
             int page = preferences.getInt(
                 "home_page_" + pkg, i / perPage);
 
-            page = Math.max(0, Math.min(
-                page, requiredPages - 1));
+            page = Math.max(0, page);
 
             assignedPages.put(pkg, page);
         }
@@ -1090,6 +1089,320 @@ public class MainActivity extends Activity {
         popup.setElevation(dp(20));
         popup.setOutsideTouchable(true);
 
+        addPopupOption(menu, "Add to home", () -> {
+            popup.dismiss();
+            addAppToHome(app);
+        });
+
+        addPopupOption(menu, "Select", () -> {
+            popup.dismiss();
+
+            drawerSelectionMode = true;
+            drawerSelectedApps.add(
+                app.activityInfo.packageName);
+
+            if (drawerRefresh != null) drawerRefresh.run();
+        });
+
+        addPopupOption(menu, "Uninstall", () -> {
+            popup.dismiss();
+            uninstallApp(app);
+        });
+
+        addPopupOption(menu, "Private management", () -> {
+            popup.dismiss();
+            showPasswordDialog();
+        });
+
+        popup.showAtLocation(
+            getWindow().getDecorView(),
+            Gravity.CENTER, 0, 0);
+    }
+
+    private void showDrawer() {
+        drawerOpen = true;
+        loadApps();
+        createSurface();
+
+        // Blur wallpaper on Android 12 and newer.
+        if (Build.VERSION.SDK_INT >= 31) {
+            wallpaper.setRenderEffect(
+                RenderEffect.createBlurEffect(
+                    24f, 24f, Shader.TileMode.CLAMP));
+        }
+
+        // Dark translucent overlay
+        View shade = new View(this);
+        shade.setBackgroundColor(0x55000000);
+
+        surface.addView(shade,
+            new FrameLayout.LayoutParams(-1, -1));
+
+        content.setPadding(
+            dp(18), dp(16), dp(18), dp(8));
+
+        // Search bar
+        EditText search = new EditText(this);
+        search.setSingleLine(true);
+        search.setHint("Search");
+        search.setTextSize(17);
+        search.setHintTextColor(0xCCFFFFFF);
+        search.setTextColor(Color.WHITE);
+        search.setPadding(dp(20), 0, dp(15), 0);
+        search.setBackground(makeRoundedBackground(
+            0x665E5656, dp(35)));
+
+        content.addView(search,
+            new LinearLayout.LayoutParams(-1, dp(55)));
+
+        // Samsung One UI-inspired selection toolbar
+        drawerSelectionBar = new LinearLayout(this);
+        drawerSelectionBar.setGravity(Gravity.CENTER_VERTICAL);
+        drawerSelectionBar.setOrientation(LinearLayout.HORIZONTAL);
+        drawerSelectionBar.setPadding(
+            dp(14), dp(8), dp(14), dp(8));
+
+        drawerSelectionBar.setBackground(
+            makeRoundedBackground(0xEE292929, dp(24)));
+
+        drawerSelectionCount = new TextView(this);
+        drawerSelectionCount.setTextColor(Color.WHITE);
+        drawerSelectionCount.setTextSize(14);
+        drawerSelectionCount.setTypeface(null, Typeface.BOLD);
+
+        drawerSelectionBar.addView(
+            drawerSelectionCount,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView uninstall = new TextView(this);
+        uninstall.setText("Uninstall");
+        uninstall.setTextColor(Color.WHITE);
+        uninstall.setTextSize(14);
+        uninstall.setGravity(Gravity.CENTER);
+        uninstall.setPadding(dp(14), dp(10), dp(14), dp(10));
+        uninstall.setBackground(
+            makeRoundedBackground(0xFF454545, dp(20)));
+
+        uninstall.setOnClickListener(v ->
+            uninstallSelectedDrawerApps());
+
+        drawerSelectionBar.addView(uninstall);
+
+        TextView cancel = new TextView(this);
+        cancel.setText("Cancel");
+        cancel.setTextColor(0xFFBBBBBB);
+        cancel.setTextSize(14);
+        cancel.setPadding(dp(14), dp(10), dp(4), dp(10));
+
+        cancel.setOnClickListener(v -> {
+            drawerSelectionMode = false;
+            drawerSelectedApps.clear();
+            if (drawerRefresh != null) drawerRefresh.run();
+        });
+
+        drawerSelectionBar.addView(cancel);
+
+        drawerSelectionBar.setVisibility(View.GONE);
+
+        LinearLayout.LayoutParams selectionParams =
+            new LinearLayout.LayoutParams(-1, -2);
+
+        selectionParams.topMargin = dp(10);
+        selectionParams.bottomMargin = dp(8);
+
+        content.addView(drawerSelectionBar, selectionParams);
+
+        // Horizontally swipeable application pages
+        HorizontalScrollView pager = new HorizontalScrollView(this);
+        pager.setHorizontalScrollBarEnabled(false);
+        pager.setFillViewport(true);
+        pager.setSmoothScrollingEnabled(true);
+        pager.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        LinearLayout pagesContainer = new LinearLayout(this);
+        pagesContainer.setOrientation(LinearLayout.HORIZONTAL);
+
+        pager.addView(pagesContainer);
+
+        content.addView(pager,
+            new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // Page indicators
+        LinearLayout indicators = new LinearLayout(this);
+        indicators.setGravity(Gravity.CENTER);
+        indicators.setPadding(0, dp(12), 0, dp(10));
+
+        content.addView(indicators);
+
+        drawerRefresh = () -> {
+
+            if (drawerSelectionBar != null) {
+                drawerSelectionBar.setVisibility(
+                    drawerSelectionMode ? View.VISIBLE : View.GONE);
+
+                drawerSelectionCount.setText(
+                    drawerSelectedApps.size() + " selected");
+            }
+
+            String query = search.getText().toString()
+                .toLowerCase(Locale.ROOT).trim();
+
+            List<ResolveInfo> filtered = new ArrayList<>();
+
+            for (ResolveInfo app : visibleApps) {
+                String name = app.loadLabel(getPackageManager())
+                    .toString();
+
+                if (name.toLowerCase(Locale.ROOT).contains(query)) {
+                    filtered.add(app);
+                }
+            }
+
+            pagesContainer.removeAllViews();
+            indicators.removeAllViews();
+
+            int perPage = 16;
+            int pageCount = Math.max(1,
+                (filtered.size() + perPage - 1) / perPage);
+
+            int screenWidth = getResources()
+                .getDisplayMetrics().widthPixels;
+
+            int pageWidth = screenWidth - dp(36);
+            int columns = 4;
+
+            for (int page = 0; page < pageCount; page++) {
+
+                GridLayout grid = new GridLayout(this);
+                grid.setColumnCount(columns);
+                grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+
+                LinearLayout pageLayout = new LinearLayout(this);
+                pageLayout.setOrientation(LinearLayout.VERTICAL);
+                pageLayout.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+
+                int first = page * perPage;
+                int last = Math.min(first + perPage, filtered.size());
+
+                for (int i = first; i < last; i++) {
+                    ResolveInfo app = filtered.get(i);
+
+                    View item = createDrawerAppIcon(app);
+
+                    GridLayout.LayoutParams params =
+                        new GridLayout.LayoutParams();
+
+                    params.width = pageWidth / columns;
+                    params.height = dp(105);
+                    params.setGravity(Gravity.CENTER);
+
+                    grid.addView(item, params);
+                }
+
+                pageLayout.addView(grid);
+
+                pagesContainer.addView(pageLayout,
+                    new LinearLayout.LayoutParams(pageWidth, -1));
+
+                TextView dot = new TextView(this);
+                dot.setText("●");
+                dot.setTextSize(12);
+                dot.setTextColor(page == 0
+                    ? Color.WHITE : 0x99FFFFFF);
+                dot.setPadding(dp(6), 0, dp(6), 0);
+
+                final int targetPage = page;
+
+                dot.setOnClickListener(v ->
+                    pager.smoothScrollTo(targetPage * pageWidth, 0));
+
+                indicators.addView(dot);
+            }
+
+            pager.scrollTo(0, 0);
+
+            pager.setOnScrollChangeListener(
+                (View v, int x, int y, int oldX, int oldY) -> {
+                    int current = Math.min(
+                        pageCount - 1,
+                        Math.max(0, (x + pageWidth / 2) / pageWidth));
+
+                    for (int i = 0; i < indicators.getChildCount(); i++) {
+                        TextView dot = (TextView) indicators.getChildAt(i);
+                        dot.setTextColor(i == current
+                            ? Color.WHITE : 0x99FFFFFF);
+                    }
+                });
+        };
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(
+                CharSequence s, int st, int c, int a) {}
+
+            @Override
+            public void onTextChanged(
+                CharSequence s, int st, int before, int count) {
+                if (drawerRefresh != null) drawerRefresh.run();
+            }
+
+            @Override
+            public void afterTextChanged(Editable e) {}
+        });
+
+        if (drawerRefresh != null) drawerRefresh.run();
+    }
+
+    private android.graphics.drawable.GradientDrawable
+        makeRoundedBackground(int color, int radius) {
+
+        android.graphics.drawable.GradientDrawable bg =
+            new android.graphics.drawable.GradientDrawable();
+
+        bg.setColor(color);
+        bg.setCornerRadius(radius);
+
+        return bg;
+    }
+
+    private void launchApp(ResolveInfo app) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_MAIN);
+            intent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+            intent.setComponent(new ComponentName(
+                app.activityInfo.packageName,
+                app.activityInfo.name));
+
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            startActivity(intent);
+
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Unable to open application",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showDrawerAppOptions(ResolveInfo app) {
+
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(dp(12), dp(8), dp(12), dp(8));
+        menu.setBackground(makeRoundedBackground(
+            Color.WHITE, dp(18)));
+
+        PopupWindow popup = new PopupWindow(
+            menu, dp(270), -2, true);
+
+        popup.setBackgroundDrawable(
+            new android.graphics.drawable.ColorDrawable(
+                Color.TRANSPARENT));
+
+        popup.setElevation(dp(20));
+        popup.setOutsideTouchable(true);
+
         addPopupOption(menu, "Select", () -> {
             popup.dismiss();
 
@@ -1401,11 +1714,6 @@ public class MainActivity extends Activity {
         popup.setElevation(dp(16));
         popup.setOutsideTouchable(true);
 
-        addPopupOption(menu, "Add to home", () -> {
-            popup.dismiss();
-            addAppToHome(app);
-        });
-
         addPopupOption(menu, "Uninstall", () -> {
             popup.dismiss();
             uninstallApp(app);
@@ -1441,14 +1749,49 @@ public class MainActivity extends Activity {
 
         homeRemovedApps.remove(packageName);
 
+        int perPage = 4;
+        Map<Integer, Integer> pageCounts = new HashMap<>();
+
+        List<ResolveInfo> installed = new ArrayList<>();
+
+        for (ResolveInfo item : visibleApps) {
+            if (!homeRemovedApps.contains(
+                item.activityInfo.packageName)) {
+                installed.add(item);
+            }
+        }
+
+        for (int i = 0; i < installed.size(); i++) {
+            String pkg = installed.get(i).activityInfo.packageName;
+
+            if (pkg.equals(packageName)) continue;
+
+            int page = preferences.getInt(
+                "home_page_" + pkg, i / perPage);
+
+            pageCounts.put(page,
+                pageCounts.getOrDefault(page, 0) + 1);
+        }
+
+        // Always retain two pages initially.
+        int targetPage = 0;
+
+        while (pageCounts.getOrDefault(targetPage, 0) >= perPage) {
+            targetPage++;
+        }
+
         preferences.edit()
             .putStringSet(
                 "home_removed_apps",
                 new HashSet<>(homeRemovedApps))
             .putInt(
                 "home_page_" + packageName,
-                homePage)
+                targetPage)
+            .remove("home_position_" + packageName + "_x")
+            .remove("home_position_" + packageName + "_y")
             .apply();
+
+        homePage = targetPage;
 
         selectionMode = false;
         selectedApps.clear();
