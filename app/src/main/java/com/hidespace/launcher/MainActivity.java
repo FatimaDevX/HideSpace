@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private Set<String> drawerSelectedApps = new HashSet<>();
     private Set<String> selectedApps = new HashSet<>();
     private Set<String> homeRemovedApps = new HashSet<>();
+    private List<String> homeAppOrder = new ArrayList<>();
 
     private List<ResolveInfo> allApps = new ArrayList<>();
     private List<ResolveInfo> visibleApps = new ArrayList<>();
@@ -315,11 +316,7 @@ public class MainActivity extends Activity {
         content.addView(top,
             new LinearLayout.LayoutParams(-1, 0, 2));
 
-        // Home application area
-        LinearLayout homeGrid = new LinearLayout(this);
-        homeGrid.setOrientation(LinearLayout.VERTICAL);
-        homeGrid.setGravity(Gravity.CENTER);
-
+        // Home application area: two-column draggable grid.
         List<ResolveInfo> homeApps = new ArrayList<>();
 
         for (ResolveInfo app : visibleApps) {
@@ -329,18 +326,57 @@ public class MainActivity extends Activity {
             }
         }
 
-        int start = homePage * 4;
-        int end = Math.min(start + 4, homeApps.size());
+        // Restore the saved application order.
+        String savedOrder = preferences.getString(
+            "home_app_order", "");
+
+        if (!savedOrder.isEmpty()) {
+            List<String> saved = Arrays.asList(
+                savedOrder.split("\\n"));
+
+            homeApps.sort((a, b) -> {
+                int ia = saved.indexOf(
+                    a.activityInfo.packageName);
+                int ib = saved.indexOf(
+                    b.activityInfo.packageName);
+
+                if (ia < 0) ia = Integer.MAX_VALUE;
+                if (ib < 0) ib = Integer.MAX_VALUE;
+
+                return Integer.compare(ia, ib);
+            });
+        }
+
+        homeAppOrder.clear();
+
+        for (ResolveInfo app : homeApps) {
+            homeAppOrder.add(app.activityInfo.packageName);
+        }
+
+        int perPage = 4;
+        int start = homePage * perPage;
+        int end = Math.min(start + perPage, homeApps.size());
 
         if (start >= homeApps.size() && homePage > 0) {
             homePage = 0;
             start = 0;
-            end = Math.min(4, homeApps.size());
+            end = Math.min(perPage, homeApps.size());
         }
 
+        GridLayout homeGrid = new GridLayout(this);
+        homeGrid.setColumnCount(2);
+        homeGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        homeGrid.setUseDefaultMargins(false);
+
+        int gridWidth = getResources()
+            .getDisplayMetrics().widthPixels - dp(24);
+
         for (int i = start; i < end; i++) {
-            addHomeIcon(homeGrid, homeApps.get(i));
+            addHomeIcon(homeGrid, homeApps.get(i), i,
+                gridWidth / 2);
         }
+
+        homeGrid.setGravity(Gravity.CENTER);
 
         content.addView(homeGrid,
             new LinearLayout.LayoutParams(-1, 0, 1));
@@ -432,38 +468,10 @@ public class MainActivity extends Activity {
     }
 
     private void addHomeIcon(
-        LinearLayout parent, ResolveInfo app) {
-
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        GridLayout parent, ResolveInfo app,
+        int position, int cellWidth) {
 
         View appIcon = createAppIcon(app, true);
-
-        final float[] touch = new float[2];
-
-        appIcon.setOnTouchListener((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                touch[0] = event.getX();
-                touch[1] = event.getY();
-                return false;
-            }
-
-            if (event.getAction() == MotionEvent.ACTION_UP) {
-                float dx = event.getX() - touch[0];
-                float dy = event.getY() - touch[1];
-
-                if (Math.abs(dx) > dp(65) &&
-                    Math.abs(dx) > Math.abs(dy)) {
-
-                    homePage = dx < 0 ? 1 : 0;
-                    showHome();
-                    return true;
-                }
-            }
-
-            return false;
-        });
 
         String packageName = app.activityInfo.packageName;
 
@@ -485,11 +493,99 @@ public class MainActivity extends Activity {
             }
         });
 
-        row.addView(appIcon,
-            new LinearLayout.LayoutParams(0, -2, 1));
+        appIcon.setOnLongClickListener(v -> {
+            if (selectionMode) {
+                return true;
+            }
 
-        parent.addView(row,
-            new LinearLayout.LayoutParams(-1, -2));
+            android.content.ClipData clip =
+                android.content.ClipData.newPlainText(
+                    "HideSpace app", packageName);
+
+            View.DragShadowBuilder shadow =
+                new View.DragShadowBuilder(v);
+
+            if (Build.VERSION.SDK_INT >= 24) {
+                v.startDragAndDrop(
+                    clip, shadow, packageName, 0);
+            } else {
+                v.startDrag(
+                    clip, shadow, packageName, 0);
+            }
+
+            return true;
+        });
+
+        appIcon.setOnDragListener((v, event) -> {
+
+            switch (event.getAction()) {
+
+                case android.view.DragEvent.ACTION_DRAG_STARTED:
+                    return true;
+
+                case android.view.DragEvent.ACTION_DRAG_ENTERED:
+                    v.setBackground(makeRoundedBackground(
+                        0x665B8DEF, dp(16)));
+                    return true;
+
+                case android.view.DragEvent.ACTION_DRAG_EXITED:
+                    v.setBackground(null);
+                    return true;
+
+                case android.view.DragEvent.ACTION_DROP:
+
+                    String draggedPackage =
+                        (String) event.getLocalState();
+
+                    if (draggedPackage == null ||
+                        draggedPackage.equals(packageName)) {
+                        return true;
+                    }
+
+                    int from = homeAppOrder.indexOf(
+                        draggedPackage);
+
+                    int to = homeAppOrder.indexOf(
+                        packageName);
+
+                    if (from >= 0 && to >= 0) {
+
+                        String moved =
+                            homeAppOrder.remove(from);
+
+                        homeAppOrder.add(to, moved);
+
+                        preferences.edit()
+                            .putString(
+                                "home_app_order",
+                                String.join("\n", homeAppOrder))
+                            .apply();
+
+                        showHome();
+                    }
+
+                    return true;
+
+                case android.view.DragEvent.ACTION_DRAG_ENDED:
+                    v.setBackground(selectionMode &&
+                        selectedApps.contains(packageName)
+                        ? makeRoundedBackground(
+                            0x665B8DEF, dp(16))
+                        : null);
+                    return true;
+            }
+
+            return true;
+        });
+
+        GridLayout.LayoutParams params =
+            new GridLayout.LayoutParams();
+
+        params.width = cellWidth;
+        params.height = dp(115);
+        params.setGravity(Gravity.CENTER);
+
+        parent.addView(appIcon, params);
     }
 
     private void addDockIcon(
