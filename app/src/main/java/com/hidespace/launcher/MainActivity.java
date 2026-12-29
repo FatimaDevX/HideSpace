@@ -376,7 +376,6 @@ public class MainActivity extends Activity {
                 gridWidth / 2);
         }
 
-        homeGrid.setGravity(Gravity.CENTER);
 
         content.addView(homeGrid,
             new LinearLayout.LayoutParams(-1, 0, 1));
