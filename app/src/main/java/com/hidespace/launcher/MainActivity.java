@@ -358,7 +358,7 @@ public class MainActivity extends Activity {
         }
 
         // Determine each app's home-screen page.
-        int perPage = 12;
+        int defaultAppsPerPage = 2;
         Map<String, Integer> assignedPages = new HashMap<>();
 
         // Always start with two pages.
@@ -370,7 +370,7 @@ public class MainActivity extends Activity {
             String pkg = homeApps.get(i).activityInfo.packageName;
 
             int page = preferences.getInt(
-                "home_page_" + pkg, i / perPage);
+                "home_page_" + pkg, i / defaultAppsPerPage);
 
             page = Math.max(0, page);
 
@@ -407,8 +407,8 @@ public class MainActivity extends Activity {
         int end = homeApps.size();
 
         FrameLayout homeArea = new FrameLayout(this);
-        homeArea.setClipChildren(false);
-        homeArea.setClipToPadding(false);
+        homeArea.setClipChildren(true);
+        homeArea.setClipToPadding(true);
 
         homeArea.setOnDragListener((parent, event) -> {
             switch (event.getAction()) {
