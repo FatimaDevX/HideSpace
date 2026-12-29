@@ -387,6 +387,38 @@ public class MainActivity extends Activity {
 
         homePageCount = 2;
 
+        // Migrate existing home screen to manual management.
+        if (!preferences.contains("home_added_apps")) {
+
+            Set<String> initialHomeApps = new HashSet<>();
+
+            for (ResolveInfo app : homeApps) {
+                String pkg = app.activityInfo.packageName;
+
+                if (assignedPages.get(pkg) != null &&
+                    assignedPages.get(pkg) == 0 &&
+                    !homeRemovedApps.contains(pkg)) {
+
+                    initialHomeApps.add(pkg);
+                }
+            }
+
+            preferences.edit()
+                .putStringSet(
+                    "home_added_apps",
+                    initialHomeApps)
+                .apply();
+        }
+
+        Set<String> approvedHomeApps = new HashSet<>(
+            preferences.getStringSet(
+                "home_added_apps",
+                new HashSet<>()));
+
+        homeApps.removeIf(app ->
+            !approvedHomeApps.contains(
+                app.activityInfo.packageName));
+
         if (homePage >= homePageCount) {
             homePage = homePageCount - 1;
         }
@@ -1444,6 +1476,13 @@ public class MainActivity extends Activity {
 
         homeRemovedApps.remove(packageName);
 
+        Set<String> approvedHomeApps = new HashSet<>(
+            preferences.getStringSet(
+                "home_added_apps",
+                new HashSet<>()));
+
+        approvedHomeApps.add(packageName);
+
         int perPage = 12;
         Map<Integer, Integer> pageCounts = new HashMap<>();
 
@@ -1479,6 +1518,9 @@ public class MainActivity extends Activity {
             .putStringSet(
                 "home_removed_apps",
                 new HashSet<>(homeRemovedApps))
+            .putStringSet(
+                "home_added_apps",
+                approvedHomeApps)
             .putInt(
                 "home_page_" + packageName,
                 targetPage)
@@ -1539,11 +1581,23 @@ public class MainActivity extends Activity {
     }
 
     private void removeSelectedApps() {
+
         homeRemovedApps.addAll(selectedApps);
 
+        Set<String> approvedHomeApps = new HashSet<>(
+            preferences.getStringSet(
+                "home_added_apps",
+                new HashSet<>()));
+
+        approvedHomeApps.removeAll(selectedApps);
+
         preferences.edit()
-            .putStringSet("home_removed_apps",
+            .putStringSet(
+                "home_removed_apps",
                 new HashSet<>(homeRemovedApps))
+            .putStringSet(
+                "home_added_apps",
+                approvedHomeApps)
             .apply();
 
         selectedApps.clear();
