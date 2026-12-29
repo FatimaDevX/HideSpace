@@ -358,7 +358,7 @@ public class MainActivity extends Activity {
         }
 
         // Determine each app's home-screen page.
-        int perPage = 4;
+        int perPage = 12;
         Map<String, Integer> assignedPages = new HashMap<>();
 
         // Always start with two pages.
@@ -535,20 +535,17 @@ public class MainActivity extends Activity {
 
             } else {
 
-                int column = (i - start) % 2;
-                int row = (i - start) / 2;
-
                 int screenWidth = getResources()
                     .getDisplayMetrics().widthPixels;
 
-                int gap = Math.max(dp(12),
-                    (screenWidth - dp(24) - 2 * iconWidth) / 3);
+                int column = (i - start) % 4;
+                int row = (i - start) / 4;
 
-                lp.leftMargin = gap +
-                    column * (iconWidth + gap);
+                int cellWidth = (screenWidth - dp(24)) / 4;
 
-                lp.topMargin = dp(30) +
-                    row * dp(155);
+                lp.width = cellWidth;
+                lp.leftMargin = dp(12) + column * cellWidth;
+                lp.topMargin = dp(12) + row * dp(125);
             }
 
             homeArea.addView(icon, lp);
@@ -1448,7 +1445,7 @@ public class MainActivity extends Activity {
 
         homeRemovedApps.remove(packageName);
 
-        int perPage = 4;
+        int perPage = 12;
         Map<Integer, Integer> pageCounts = new HashMap<>();
 
         List<ResolveInfo> installed = new ArrayList<>();
